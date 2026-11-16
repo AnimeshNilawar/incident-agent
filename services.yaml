@@ -1,0 +1,61 @@
+# Service registry: alert -> what to look up.
+#
+# We have two matching paths because Grafana rules currently carry NO labels:
+#   1. label `service` on the alert (preferred, works once labels are added)
+#   2. alert_map by alert title (fallback, works today)
+# Add labels in Grafana when you get a chance; then alert_map can go away.
+
+alert_map:
+  "Backend Memory Alert": micuppa-backend-india
+  "Backend CPU Alert": micuppa-backend-india
+  "Backend 5xx Requests/sec": micuppa-backend-india
+  "Backend P95 Latency Alert": micuppa-backend-india
+  "Active DB Connections Alert": micuppa-backend-india
+  "Active Queries Alert": micuppa-backend-india
+  "Database Size Alert": micuppa-backend-india
+
+services:
+  micuppa-backend-india:
+    gcp_service: micuppa-backend-india
+    region: asia-south1
+    repo: Spring-backend          # https://github.com/Micuppa/Spring-backend
+    branch: New-features
+    owner: backend
+    runbook: ""
+
+  web-app:
+    gcp_service: micuppa-frontend-india
+    region: asia-south1
+    repo: main-next-website       # Next.js, https://github.com/Micuppa/main-next-website
+    owner: frontend
+    source: posthog               # frontend errors arrive from PostHog
+    runbook: ""
+
+  micuppa-backend-staging:
+    gcp_service: micuppa-backend-staging
+    region: asia-south1
+    repo: Spring-backend
+    branch: New-features
+    owner: backend
+    runbook: ""
+
+  micuppa-image-processor:
+    gcp_service: micuppa-image-processor
+    region: asia-south1
+    repo: Spring-backend
+    owner: backend
+    runbook: ""
+
+  email-service-sender:
+    gcp_service: email-service-sender
+    region: asia-south1
+    repo: Spring-backend
+    owner: backend
+    runbook: ""
+
+  notification-sender:
+    gcp_service: notification-sender
+    region: asia-east1
+    repo: Spring-backend
+    owner: backend
+    runbook: ""

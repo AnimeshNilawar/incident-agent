@@ -1,0 +1,64 @@
+"""Self-check for the two pieces that can actually be wrong: clustering and routing.
+
+    python test_digest.py
+"""
+
+from alert import parse_grafana, resolve_service
+from digest import cluster_logs
+
+LOGS = [
+    'ERROR 2026-11-15T19:31:02Z request 3f2a1b9c-1111-2222-3333-444455556666 failed: '
+    "context deadline exceeded calling payments-db:5432 after 30000ms",
+    'ERROR 2026-11-15T19:31:44Z request 9c8d7e6f-aaaa-bbbb-cccc-ddddeeeeffff failed: '
+    "context deadline exceeded calling payments-db:5432 after 30000ms",
+    "ERROR 2026-11-15T19:32:10Z POST /v1/checkout returned 500 in 41 ms",
+    "WARN 2026-11-15T19:32:11Z retry budget exhausted for pool payments",
+]
+
+GRAFANA = {
+    "status": "firing",
+    "groupKey": "{}:{alertname=\"Backend 5xx Requests/sec\"}",
+    "title": "Backend 5xx Requests/sec",
+    "alerts": [
+        {
+            "status": "firing",
+            "labels": {"alertname": "Backend 5xx Requests/sec"},
+            "annotations": {"summary": "5xx above 1%"},
+            "startsAt": "2026-11-15T19:30:00Z",
+            "fingerprint": "abc123",
+            "generatorURL": "https://valiantcantaloupe2479.grafana.net/alerting/abc",
+        }
+    ],
+}
+
+
+def test_clusters_collapse_ids():
+    clusters = cluster_logs(LOGS)
+    assert len(clusters) == 3, [c.signature for c in clusters]
+    top = clusters[0]
+    assert top.count == 2, top
+    assert "payments-db" in top.signature
+    assert "3f2a1b9c" in top.sample, "sample must keep the raw line"
+
+
+def test_routing_by_title_fallback():
+    # Grafana rules carry no `service` label today, so the title map must work.
+    assert resolve_service(None, "Backend 5xx Requests/sec") == "micuppa-backend-india"
+    assert resolve_service("web-app", "whatever") == "web-app"
+    assert resolve_service(None, "unknown rule") is None
+
+
+def test_grafana_payload():
+    incident = parse_grafana(GRAFANA)
+    assert incident.service == "micuppa-backend-india"
+    assert incident.status == "firing"
+    assert incident.starts_at.year == 2026
+    assert incident.links["grafana"].startswith("https://")
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print(f"ok  {name}")
+    print("\nall checks passed")

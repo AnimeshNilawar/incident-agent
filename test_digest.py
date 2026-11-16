@@ -44,8 +44,33 @@ def test_clusters_collapse_ids():
 def test_routing_by_title_fallback():
     # Grafana rules carry no `service` label today, so the title map must work.
     assert resolve_service(None, "Backend 5xx Requests/sec") == "micuppa-backend-india"
+    assert resolve_service(None, "Micuppa API Latency - Warning Burn Rate") == "micuppa-backend-india"
     assert resolve_service("web-app", "whatever") == "web-app"
     assert resolve_service(None, "unknown rule") is None
+
+
+def test_routing_by_label_and_alias():
+    # SLO/test rules send `service_name: backend`, not a Cloud Run service name.
+    assert resolve_service("backend", "unknown rule") == "micuppa-backend-india"
+    assert resolve_service("frontend", "unknown rule") == "web-app"
+    assert resolve_service("micuppa-backend-staging", "unknown") == "micuppa-backend-staging"
+
+
+def test_service_name_label_is_used():
+    payload = {
+        "title": "Test alert - contact point",
+        "status": "firing",
+        "alerts": [
+            {
+                "status": "firing",
+                "labels": {"alertname": "Test alert - contact point", "service_name": "backend"},
+                "annotations": {},
+                "startsAt": "2026-11-16T06:00:00Z",
+                "fingerprint": "t1",
+            }
+        ],
+    }
+    assert parse_grafana(payload).service == "micuppa-backend-india"
 
 
 def test_grafana_payload():

@@ -43,6 +43,14 @@ def post(incident: Incident, summary: IncidentSummary, evidence: Evidence) -> No
                 "inline": False,
             },
         )
+    if evidence.suppressed:
+        fields.append(
+            {
+                "name": "Filtered",
+                "value": f"{evidence.suppressed} telemetry/export log lines suppressed as noise",
+                "inline": False,
+            }
+        )
     if evidence.failures:
         fields.append(
             {"name": "Gaps", "value": ", ".join(evidence.failures)[:1000], "inline": False}

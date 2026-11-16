@@ -8,6 +8,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 
+import config  # noqa: F401  (loads .env before anything reads os.environ)
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 
 import notify
@@ -67,6 +68,7 @@ async def _raw(request: Request) -> dict:
     return payload
 
 
+@app.post("/api/v1/webhooks/grafana", include_in_schema=False)
 @app.post("/hook/grafana")
 async def grafana(
     request: Request,

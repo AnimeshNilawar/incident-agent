@@ -7,8 +7,9 @@ final quality — quality needs the real keys.
 
 import os
 
-os.environ.setdefault("DRY_RUN", "1")
-os.environ.setdefault("WEBHOOK_SECRET", "unused")
+import config  # noqa: F401  (loads .env)
+
+os.environ["DRY_RUN"] = "1"  # this script never posts
 
 from alert import parse_grafana  # noqa: E402
 from main import handle  # noqa: E402

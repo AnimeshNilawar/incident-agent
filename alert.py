@@ -17,11 +17,16 @@ def registry() -> dict:
 
 
 def resolve_service(hint: str | None, title: str) -> str | None:
-    """Label wins; alert title is the fallback (Grafana rules have no labels yet)."""
-    services = registry()["services"]
-    if hint and hint in services:
-        return hint
-    return registry().get("alert_map", {}).get(title)
+    """Label wins; alert title is the fallback (Grafana rules carry no service label)."""
+    reg = registry()
+    services = reg["services"]
+    if hint:
+        if hint in services:
+            return hint
+        alias = reg.get("aliases", {}).get(hint)
+        if alias in services:
+            return alias
+    return reg.get("alert_map", {}).get(title)
 
 
 def _when(value: str | None) -> datetime | None:
@@ -49,7 +54,9 @@ def parse_grafana(payload: dict) -> Incident:
         group_key=payload.get("groupKey") or first.get("fingerprint") or title,
         source="grafana",
         title=title,
-        service=resolve_service(labels.get("service"), title),
+        # `service` is our convention; `service_name` is what Grafana's SLO/test
+        # rules actually emit today.
+        service=resolve_service(labels.get("service") or labels.get("service_name"), title),
         status="resolved" if str(payload.get("status", "")).lower() == "resolved" else "firing",
         starts_at=_when(first.get("startsAt")),
         links=links,
@@ -75,7 +82,10 @@ def parse_posthog(payload: dict) -> Incident:
         group_key=f"posthog:{payload.get('alert_id') or name}",
         source="posthog",
         title=name,
-        service=resolve_service(payload.get("service"), name) or "web-app",
+        service=resolve_service(
+            payload.get("service") or payload.get("service_name"), name
+        )
+        or "web-app",
         status="resolved" if str(payload.get("status", "")).lower() == "resolved" else "firing",
         starts_at=_when(payload.get("created_at")),
         links={"posthog": url} if url else {},

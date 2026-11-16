@@ -1,11 +1,16 @@
 # Service registry: alert -> what to look up.
 #
-# We have two matching paths because Grafana rules currently carry NO labels:
-#   1. label `service` on the alert (preferred, works once labels are added)
-#   2. alert_map by alert title (fallback, works today)
-# Add labels in Grafana when you get a chance; then alert_map can go away.
+# Matching order in resolve_service():
+#   1. alert label `service` or `service_name` (exact service key)
+#   2. `aliases` (label value -> service key)
+#   3. `alert_map` by alert title
+#
+# Grafana currently sends no service label on the Backend/SLO rules, so
+# alert_map is what actually works today. The `Test alert - contact point` rule
+# sends `service_name: backend`, which is why `aliases` exists.
 
 alert_map:
+  # Micuppa Production folder (fr9x9m) — Cloud Run / PostgreSQL rules
   "Backend Memory Alert": micuppa-backend-india
   "Backend CPU Alert": micuppa-backend-india
   "Backend 5xx Requests/sec": micuppa-backend-india
@@ -13,6 +18,18 @@ alert_map:
   "Active DB Connections Alert": micuppa-backend-india
   "Active Queries Alert": micuppa-backend-india
   "Database Size Alert": micuppa-backend-india
+  # grafana-slo folder — burn-rate rules, annotations name micuppa-backend
+  "Micuppa API Availability - Critical Burn Rate": micuppa-backend-india
+  "Micuppa API Availability - Warning Burn Rate": micuppa-backend-india
+  "Micuppa API Latency - Critical Burn Rate": micuppa-backend-india
+  "Micuppa API Latency - Warning Burn Rate": micuppa-backend-india
+  # Test rule — carries service_name: backend already
+  "Test alert - contact point": micuppa-backend-india
+
+# Label values that are not Cloud Run service names.
+aliases:
+  backend: micuppa-backend-india
+  frontend: web-app
 
 services:
   micuppa-backend-india:

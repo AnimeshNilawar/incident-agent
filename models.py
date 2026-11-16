@@ -35,6 +35,7 @@ class Evidence(BaseModel):
     deploy: Deploy | None = None
     frontend: list[dict] = Field(default_factory=list)
     failures: list[str] = Field(default_factory=list)
+    suppressed: int = 0
 
 
 class IncidentSummary(BaseModel):

@@ -1,11 +1,29 @@
-"""One Gemini call. If it fails, fall back to a deterministic summary — never silence."""
+"""One LLM call, with a model fallback chain. Deterministic summary if all fail.
 
+The endpoint is Gemini's OpenAI-compatible surface, so plain requests is enough
+and google-genai is not a dependency.
+
+Fallback is not optional here: on 2026-11-16 `gemini-3.8-flash` read-timed-out
+and `gemini-3.7-flash` / `gemini-flash-latest` returned 503 "high demand" within
+the same minute. Gemini 3 models also emit thinking tokens, hence max_tokens=2048.
+"""
+
+import json
 import os
+
+import requests
 
 from models import Evidence, Incident, IncidentSummary
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-LOCATION = os.getenv("GCP_REGION", "asia-south1")
+BASE_URL = os.getenv(
+    "LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"
+).rstrip("/")
+MODELS = [os.getenv("LLM_MODEL", "gemini-3.8-flash")] + [
+    m.strip()
+    for m in os.getenv("LLM_FALLBACK_MODELS", "gemini-3.6-flash,gemini-flash-lite-latest").split(",")
+    if m.strip()
+]
+TIMEOUT = int(os.getenv("LLM_TIMEOUT", "90"))
 
 SYSTEM = """You are an on-call incident analyst. You receive evidence about one
 production incident. Write a summary for an engineer who just got paged and has
@@ -15,10 +33,20 @@ Rules:
 - `observed` may only contain facts present in the evidence, each naming its
   source (log, deploy, posthog).
 - `hypothesis` is your single best causal guess. It is inference, not fact.
-- Set `confidence` low unless the evidence actually supports the guess.
 - Never invent services, commits, numbers, or error messages.
 - A deploy shortly before the first error is the strongest signal; say so plainly.
-- Be terse. No preamble, no apologies, no restating the title."""
+- Be terse. No preamble, no apologies, no restating the title.
+- `headline` must be under 80 characters and must NOT repeat the service name.
+
+Confidence calibration — this matters more than sounding certain:
+- `high` requires a log line or metric that directly ties the failure to the change.
+- A deploy timestamp alone is NEVER enough for `high`. Correlation caps it at `medium`.
+- If the only log clusters are telemetry/export/retry/health-check noise, say the
+  evidence is inconclusive and use `low`. Do not dress up noise as a cause.
+- If evidence is thin because collectors failed, prefer `low`.
+
+Return a JSON object with keys: headline, impact, observed (array of strings),
+hypothesis, confidence (low|medium|high), next_steps (array of strings)."""
 
 
 def _prompt(incident: Incident, evidence: Evidence) -> str:
@@ -45,39 +73,58 @@ def _prompt(incident: Incident, evidence: Evidence) -> str:
             f" | first {r.get('first')}"
             for r in evidence.frontend[:10]
         ]
+    if evidence.suppressed:
+        lines.append(
+            f"\n{evidence.suppressed} log lines were suppressed as telemetry/export noise."
+        )
     if evidence.failures:
-        lines.append(f"\nCollectors that failed (mention nothing about them): {evidence.failures}")
+        lines.append(f"\nCollectors that failed (say nothing about them): {evidence.failures}")
     return "\n".join(lines)
 
 
-def summarize(incident: Incident, evidence: Evidence) -> IncidentSummary:
-    try:
-        from google import genai
-        from google.genai import types
+def _json_only(text: str) -> str:
+    """Models sometimes wrap JSON in fences despite json_object mode."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        text = text[4:] if text.lower().startswith("json") else text
+    start, end = text.find("{"), text.rfind("}")
+    return text[start : end + 1] if start != -1 and end != -1 else text
 
-        # API key is the easy local path; Vertex AI is the right path on Cloud Run
-        # (no key to rotate, uses the service account).
-        if os.getenv("GEMINI_API_KEY"):
-            client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-        else:
-            client = genai.Client(
-                vertexai=True,
-                project=os.getenv("GCP_PROJECT", "micuppa"),
-                location=LOCATION,
-            )
-        response = client.models.generate_content(
-            model=MODEL,
-            contents=_prompt(incident, evidence),
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM,
-                response_mime_type="application/json",
-                response_schema=IncidentSummary,
-                temperature=0.2,
-            ),
-        )
-        return IncidentSummary.model_validate_json(response.text)
-    except Exception as exc:
-        return _fallback(incident, evidence, f"{type(exc).__name__}")
+
+def _call(model: str, prompt: str) -> str:
+    response = requests.post(
+        f"{BASE_URL}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {os.environ['LLM_API_KEY']}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model,
+            "messages": [
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": prompt},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.2,
+            "max_tokens": 2048,
+        },
+        timeout=TIMEOUT,
+    )
+    if not response.ok:
+        raise RuntimeError(f"HTTP {response.status_code}: {response.text[:120]}")
+    return response.json()["choices"][0]["message"]["content"]
+
+
+def summarize(incident: Incident, evidence: Evidence) -> IncidentSummary:
+    prompt = _prompt(incident, evidence)
+    last = "no models configured"
+    for model in MODELS:
+        try:
+            return IncidentSummary.model_validate_json(_json_only(_call(model, prompt)))
+        except Exception as exc:
+            last = f"{model}: {type(exc).__name__}"
+    return _fallback(incident, evidence, last)
 
 
 def _fallback(incident: Incident, evidence: Evidence, reason: str) -> IncidentSummary:

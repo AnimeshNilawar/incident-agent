@@ -11,8 +11,20 @@ from models import Deploy, Evidence, LogCluster
 
 PROJECT = os.getenv("GCP_PROJECT", "micuppa")
 
+# Observed in production on 2026-11-16: the only ERROR lines for a 5xx alert were
+# OpenTelemetry exporter retries. Those are telemetry noise, not user-facing
+# failures, and they crowd out the real ones. Suppressed lines are counted so the
+# summary can say they were dropped.
+NOISE = [
+    p
+    for p in os.getenv(
+        "LOG_NOISE_PATTERNS", "io.opentelemetry|OpenTelemetry|otel exporter|InterruptedIOException"
+    ).split("|")
+    if p
+]
 
-def cloudrun_logs(gcp_service: str, at: datetime | None, limit: int = 500) -> list[LogCluster]:
+
+def cloudrun_logs(gcp_service: str, at: datetime | None, limit: int = 500) -> tuple[list[LogCluster], int]:
     from google.cloud import logging as gcl
 
     start = (at or datetime.now(timezone.utc)) - timedelta(minutes=15)
@@ -27,7 +39,9 @@ def cloudrun_logs(gcp_service: str, at: datetime | None, limit: int = 500) -> li
     for entry in client.list_entries(filter_=query, max_results=limit):
         payload = entry.payload
         texts.append(payload if isinstance(payload, str) else json.dumps(payload, default=str))
-    return cluster_logs(texts)
+
+    kept = [t for t in texts if not any(n.lower() in t.lower() for n in NOISE)]
+    return cluster_logs(kept), len(texts) - len(kept)
 
 
 def latest_deploy(gcp_service: str, region: str, at: datetime | None) -> Deploy | None:
@@ -93,7 +107,7 @@ def collect(service: str, source: str, at: datetime | None) -> Evidence:
 
     if gcp_service:
         try:
-            evidence.logs = cloudrun_logs(gcp_service, at)
+            evidence.logs, evidence.suppressed = cloudrun_logs(gcp_service, at)
         except Exception as exc:
             evidence.failures.append(f"cloud logging: {type(exc).__name__}")
         try:

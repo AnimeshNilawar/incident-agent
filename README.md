@@ -200,8 +200,17 @@ RUNTIME=incident-agent@$PROJECT.iam.gserviceaccount.com
 INVOKER=incident-agent-invoker@$PROJECT.iam.gserviceaccount.com
 
 # Read-only, exactly what the collectors need.
-for ROLE in roles/logging.viewer roles/run.viewer roles/secretmanager.secretAccessor; do
+for ROLE in roles/logging.viewer roles/run.viewer; do
   gcloud projects add-iam-policy-binding $PROJECT --member=serviceAccount:$RUNTIME --role=$ROLE
+done
+```
+
+`secretmanager.secretAccessor` is granted **per secret**, never project-wide — otherwise this service could read `BREVO_API_KEY`, the PhonePe secrets and `firebase-admin-sdk-secrete`, which it has no business seeing. Do this after creating the secrets below:
+
+```bash
+for S in discord-webhook webhook-secret llm-key posthog-key; do
+  gcloud secrets add-iam-policy-binding $S --project=$PROJECT \
+    --member=serviceAccount:$RUNTIME --role=roles/secretmanager.secretAccessor
 done
 ```
 

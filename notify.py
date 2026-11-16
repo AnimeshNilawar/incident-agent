@@ -10,6 +10,28 @@ from tz import to_display
 
 COLOURS = {"firing": 0xE74C3C, "resolved": 0x2ECC71}
 CONFIDENCE = {"low": "⚠️ low", "medium": "⚠️ medium", "high": "✅ high"}
+# A deploy older than this is context, not a suspect. Without it, a revision from
+# 12 hours ago gets presented as "what changed", which is misleading during triage.
+DEPLOY_WINDOW_MINUTES = 180
+
+
+def _ago(minutes: int | None) -> str:
+    if minutes is None:
+        return "unknown time before the alert"
+    if minutes < 90:
+        return f"{minutes} min before the alert"
+    return f"{minutes // 60}h {minutes % 60}m before the alert"
+
+
+def _deploy_field(deploy) -> dict:
+    stale = deploy.minutes_before is not None and deploy.minutes_before > DEPLOY_WINDOW_MINUTES
+    return {
+        "name": "Last deploy" if stale else "Changed",
+        "value": f"`{deploy.revision}` at {to_display(deploy.created_at)} "
+        f"({_ago(deploy.minutes_before)}) · `{deploy.commit_sha or 'sha?'}`"
+        + (" — not recent, unlikely to be the cause" if stale else ""),
+        "inline": False,
+    }
 
 
 def post(incident: Incident, summary: IncidentSummary, evidence: Evidence) -> None:
@@ -34,16 +56,7 @@ def post(incident: Incident, summary: IncidentSummary, evidence: Evidence) -> No
         },
     ]
     if evidence.deploy:
-        d = evidence.deploy
-        fields.insert(
-            0,
-            {
-                "name": "Changed",
-                "value": f"`{d.revision}` at {to_display(d.created_at)} "
-                f"({d.minutes_before} min before the alert) · `{d.commit_sha or 'sha?'}`",
-                "inline": False,
-            },
-        )
+        fields.insert(0, _deploy_field(evidence.deploy))
     fields.insert(
         0,
         {
@@ -72,7 +85,7 @@ def post(incident: Incident, summary: IncidentSummary, evidence: Evidence) -> No
                 "url": incident.links.get("grafana") or incident.links.get("posthog") or "",
                 "color": COLOURS[incident.status],
                 "fields": fields[:25],
-                "footer": {"text": f"{incident.source} · {incident.group_key}"[:200]},
+                "footer": {"text": f"{incident.source} · {incident.service or 'unrouted'}"[:200]},
             }
         ]
     }

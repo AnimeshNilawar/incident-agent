@@ -103,6 +103,27 @@ def test_authorise_accepts_header_bearer_and_basic():
             raise AssertionError(f"{bad!r} should have been rejected")
 
 
+def test_stale_deploy_is_called_out_not_recent():
+    from datetime import datetime, timezone
+
+    from models import Deploy
+
+    import notify
+
+    now = datetime.now(timezone.utc)
+    fresh = notify._deploy_field(
+        Deploy(revision="rev-a", created_at=now, minutes_before=4, commit_sha="abc")
+    )
+    stale = notify._deploy_field(
+        Deploy(revision="rev-b", created_at=now, minutes_before=721, commit_sha="def")
+    )
+    assert fresh["name"] == "Changed", fresh
+    assert "not recent" not in fresh["value"], fresh
+    assert stale["name"] == "Last deploy", stale
+    assert "not recent" in stale["value"], stale
+    assert "12h 1m" in stale["value"], stale
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

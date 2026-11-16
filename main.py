@@ -58,7 +58,7 @@ def _authorise(secret: str | None, authorization: str | None = None) -> None:
         # Never log the credential itself; the scheme is enough to diagnose.
         scheme = (authorization or "none").partition(" ")[0] or "none"
         print(
-            f"webhook: rejected — scheme={scheme} "
+            f"webhook: rejected - scheme={scheme} "
             f"header_secret={'yes' if secret else 'no'} "
             f"credential={'empty' if not provided else 'mismatch'}",
             flush=True,

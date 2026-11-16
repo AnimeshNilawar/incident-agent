@@ -36,6 +36,8 @@ Rules:
 - `hypothesis` is your single best causal guess. It is inference, not fact.
 - Never invent services, commits, numbers, or error messages.
 - A deploy shortly before the first error is the strongest signal; say so plainly.
+- A deploy more than ~3 hours before the alert is NOT a likely cause. Call it
+  background context, not the trigger, and do not let it raise confidence.
 - Be terse. No preamble, no apologies, no restating the title.
 - `headline` must be under 80 characters and must NOT repeat the service name.
 

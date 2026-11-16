@@ -65,29 +65,36 @@ def parse_grafana(payload: dict) -> Incident:
 
 
 def parse_posthog(payload: dict) -> Incident:
-    """PostHog alert payloads vary by destination; read defensively.
+    """PostHog destination payload.
 
-    shortcut: shape guessed, verify one real delivery and tighten these keys.
+    The destination is a custom webhook, so the body is templated by us (see
+    README). These keys are therefore a contract, not a guess. PostHog's own
+    alert fields are kept as fallbacks.
     """
-    name = (
-        payload.get("alert_name")
+    title = (
+        payload.get("title")
+        or payload.get("alert_name")
         or payload.get("name")
         or payload.get("insight_name")
-        or payload.get("alert", {}).get("name")
         or "PostHog alert"
     )
-    url = payload.get("insight_url") or payload.get("url") or ""
+    service_hint = payload.get("service") or payload.get("service_name")
+    fingerprint = payload.get("fingerprint") or payload.get("alert_id") or title
+    url = payload.get("url") or payload.get("insight_url") or ""
+
+    annotations = {
+        key: str(payload[key])
+        for key in ("value", "current_bucket_value", "description")
+        if payload.get(key) not in (None, "")
+    }
 
     return Incident(
-        group_key=f"posthog:{payload.get('alert_id') or name}",
+        group_key=f"posthog:{fingerprint}",
         source="posthog",
-        title=name,
-        service=resolve_service(
-            payload.get("service") or payload.get("service_name"), name
-        )
-        or "web-app",
+        title=title,
+        service=resolve_service(service_hint, title) or "web-app",
         status="resolved" if str(payload.get("status", "")).lower() == "resolved" else "firing",
-        starts_at=_when(payload.get("created_at")),
+        starts_at=_when(payload.get("started_at") or payload.get("created_at")),
         links={"posthog": url} if url else {},
-        annotations={"value": str(payload.get("value", ""))},
+        annotations=annotations,
     )

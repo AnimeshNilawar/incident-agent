@@ -37,7 +37,46 @@ Contact points: `email-contact` exists three times (email, oncall, **webhook**),
 
 So **`gemini-3.6-flash` is the primary**, with `gemini-flash-lite-latest` as the only fallback. If every model fails, a deterministic summary is still posted — never silence. Gemini 3 emits thinking tokens, so `max_tokens=2048`; 60 was enough to return a truncated `{`.
 
-## Routing (already applied)
+## PostHog wiring
+
+PostHog error tracking emits three **internal events**, not insights alerts — there are **0 Alerts** configured on this project:
+
+| Internal event | Their existing destination |
+|---|---|
+| `$error_tracking_issue_created` | "Post to Discord on issue created" |
+| `$error_tracking_issue_spiking` | "Post to Discord on issue spiking" ← the real alert |
+| `$error_tracking_issue_reopened` | "Post to Discord on issue reopened" |
+
+All three are `internal_destination` (Discord-formatted), posting to Discord webhook `1542056811404853349/...` — a *different* webhook from the agent's `1571775906601762876/...`. So error alerts currently land in a different channel than incident summaries.
+
+Add a fourth destination pointing at the agent:
+
+**Data pipelines → Destinations → New destination → Custom webhook**
+
+- **Event**: `internal-events` → `$error_tracking_issue_spiking`
+- **URL**: `https://<ngrok-domain>/hook/posthog?secret=<WEBHOOK_SECRET>`
+- **Method**: POST
+- **Body type**: JSON
+- **Body**:
+
+```json
+{
+  "title": "PostHog error spike",
+  "service": "web-app",
+  "status": "firing",
+  "fingerprint": "{event.properties.fingerprint}",
+  "value": "{event.properties.current_bucket_value}",
+  "url": "{project.url}/error_tracking"
+}
+```
+
+The body is deliberately static-plus-numbers: exception names and descriptions routinely contain quotes and newlines, which would produce invalid JSON inside a PostHog template. The agent fetches the actual exception types/messages/pages itself via HogQL, so nothing is lost.
+
+Those keys are now a **contract** in `parse_posthog()` — no guessing. `?secret=` is supported because PostHog destinations cannot always set custom headers.
+
+> ⚠️ None of this fires until frontend ingestion is restored (see below).
+
+## Grafana routing (already applied)
 
 `setup_routing.py` created the `incident-agent` webhook contact point and added one child route to the notification policy:
 
@@ -108,7 +147,7 @@ Then wire it up:
    URL `https://<cloud-run-url>/hook/grafana`, custom header `X-Webhook-Secret: <secret>`.
    Attach it to the `Backend Alerts` notification policy. Keep the email contact point too.
 2. **PostHog Cloud** → Alerts → destination *Webhook*, URL `/hook/posthog`. Also add a Discord destination directly if you want the raw alert immediately.
-3. Run once with `DEBUG_RAW=1` and send a real delivery of each. The raw body is printed; paste it back and the parser gets tightened. The PostHog payload shape is the only guessed piece.
+3. Run once with `DEBUG_RAW=1` and send a real delivery of each. Grafana's payload is verified; the PostHog body is now a documented contract (see PostHog wiring).
 
 ## IAM (read-only, nothing else)
 
@@ -122,7 +161,7 @@ roles/run.viewer
 - **Notification-policy root receiver is `empty`.** Deliberately left alone: Micuppa rules route through the child route, everything else still goes nowhere. If you want the Grafana Cloud / Asserts / Kubernetes rules delivered somewhere, that is a separate decision.
 - **The `Grafana SLO` folder match is title-based**, so any future non-Micuppa SLO alerts in that folder will also reach Discord.
 - **No `service` label on any of the 12 rules** — and no `resource.label.service_name` either. Routing is by alert title. Works today, breaks silently on rename. Fix: add `labels: {service: micuppa-backend-india}` to each rule; `alert_map` then becomes a fallback only.
-- **PostHog alert payload shape is still a guess.** Verify with `DEBUG_RAW=1` and one real delivery.
+- **PostHog ingestion is dead.** No events since 2026-10-19; the deployed frontend bundles `posthog` but not the `phc_` token or host, so `NEXT_PUBLIC_*` was missing at build time. The PostHog path cannot fire until the frontend is rebuilt with those vars.
 - **No frontend alerts exist yet**, so nothing exercises the PostHog path. Frontend is Next.js on Cloud Run, so a Grafana 5xx alert works there too — worth adding alongside the PostHog one.
 - **Cooldown is in-process** → Cloud Run must run `--max-instances=1`. Move to Firestore before scaling out.
 - **Log filtering is substring-based.** Stack-trace follow-on lines survive when the keyword is only on the first line; 24 lines were suppressed but some frames still reached the model. Visible as "Filtered" in Discord.

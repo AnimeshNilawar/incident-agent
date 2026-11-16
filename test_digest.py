@@ -124,6 +124,28 @@ def test_stale_deploy_is_called_out_not_recent():
     assert "12h 1m" in stale["value"], stale
 
 
+def test_posthog_templated_body():
+    from alert import parse_posthog
+
+    incident = parse_posthog(
+        {
+            "title": "Network Error",
+            "service": "web-app",
+            "status": "firing",
+            "started_at": "2026-11-16T07:30:00Z",
+            "value": "47",
+            "description": "AxiosError on /success",
+            "fingerprint": "1d70bce6",
+            "url": "https://us.posthog.com/project/547934/error_tracking/x",
+        }
+    )
+    assert incident.service == "web-app"
+    assert incident.group_key == "posthog:1d70bce6"
+    assert incident.starts_at.year == 2026
+    assert incident.annotations["value"] == "47"
+    assert incident.links["posthog"].startswith("https://")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

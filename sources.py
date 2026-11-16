@@ -53,17 +53,23 @@ def latest_deploy(gcp_service: str, region: str, at: datetime | None) -> Deploy 
 
 
 def posthog_exceptions(since_minutes: int = 30) -> list[dict]:
-    """Self-hosted PostHog at d.micuppa.com needs a personal API key, not the project token."""
-    host = os.environ["POSTHOG_HOST"].rstrip("/")
+    """PostHog Cloud Query API.
+
+    d.micuppa.com only proxies the ingest endpoint; the Query API must go to the
+    real cloud host (us.posthog.com or eu.posthog.com). Needs a personal API key
+    (phx_...), not the public phc_... project token.
+    """
+    host = os.environ.get("POSTHOG_API_HOST", "https://us.posthog.com").rstrip("/")
     key = os.environ["POSTHOG_API_KEY"]
     project = os.environ["POSTHOG_PROJECT_ID"]
     query = (
-        "SELECT properties.$exception_type AS type, "
+        "SELECT properties.$current_url AS page, "
+        "properties.$exception_type AS type, "
         "properties.$exception_message AS msg, count() AS n, "
         "min(timestamp) AS first, max(timestamp) AS last "
         "FROM events WHERE event = '$exception' "
         f"AND timestamp > now() - interval {int(since_minutes)} minute "
-        "GROUP BY 1,2 ORDER BY n DESC LIMIT 20"
+        "GROUP BY 1,2,3 ORDER BY n DESC LIMIT 25"
     )
     response = requests.post(
         f"{host}/api/projects/{project}/query/",
@@ -73,7 +79,8 @@ def posthog_exceptions(since_minutes: int = 30) -> list[dict]:
     )
     response.raise_for_status()
     rows = response.json().get("results") or []
-    return [dict(zip(("type", "message", "count", "first", "last"), row)) for row in rows]
+    names = ("page", "type", "message", "count", "first", "last")
+    return [dict(zip(names, row)) for row in rows]
 
 
 def collect(service: str, source: str, at: datetime | None) -> Evidence:

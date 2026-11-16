@@ -41,7 +41,8 @@ def _prompt(incident: Incident, evidence: Evidence) -> str:
     if evidence.frontend:
         lines.append("\nFrontend exceptions (PostHog):")
         lines += [
-            f"{r.get('count')} | {r.get('type')}: {r.get('message')} | first {r.get('first')}"
+            f"{r.get('count')} | {r.get('type')}: {r.get('message')} | page {r.get('page')}"
+            f" | first {r.get('first')}"
             for r in evidence.frontend[:10]
         ]
     if evidence.failures:
@@ -54,11 +55,16 @@ def summarize(incident: Incident, evidence: Evidence) -> IncidentSummary:
         from google import genai
         from google.genai import types
 
-        client = genai.Client(
-            vertexai=True,
-            project=os.getenv("GCP_PROJECT", "micuppa"),
-            location=LOCATION,
-        )
+        # API key is the easy local path; Vertex AI is the right path on Cloud Run
+        # (no key to rotate, uses the service account).
+        if os.getenv("GEMINI_API_KEY"):
+            client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        else:
+            client = genai.Client(
+                vertexai=True,
+                project=os.getenv("GCP_PROJECT", "micuppa"),
+                location=LOCATION,
+            )
         response = client.models.generate_content(
             model=MODEL,
             contents=_prompt(incident, evidence),
@@ -84,7 +90,7 @@ def _fallback(incident: Incident, evidence: Evidence, reason: str) -> IncidentSu
         )
     observed += [f"log x{c.count}: {c.signature}" for c in evidence.logs[:5]]
     observed += [
-        f"posthog x{r.get('count')}: {r.get('type')} {r.get('message')}"
+        f"posthog x{r.get('count')}: {r.get('type')} {r.get('message')} on {r.get('page')}"
         for r in evidence.frontend[:5]
     ]
     return IncidentSummary(

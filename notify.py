@@ -1,5 +1,6 @@
 """Discord incoming webhook. One message per incident."""
 
+import json
 import os
 
 import requests
@@ -11,7 +12,7 @@ CONFIDENCE = {"low": "⚠️ low", "medium": "⚠️ medium", "high": "✅ high"
 
 
 def post(incident: Incident, summary: IncidentSummary, evidence: Evidence) -> None:
-    url = os.environ["DISCORD_WEBHOOK_URL"]
+    url = os.getenv("DISCORD_WEBHOOK_URL")
     fields = [
         {"name": "Impact", "value": summary.impact[:1000] or "-", "inline": False},
         {
@@ -58,6 +59,12 @@ def post(incident: Incident, summary: IncidentSummary, evidence: Evidence) -> No
             }
         ]
     }
+    if os.getenv("DRY_RUN") == "1":
+        # Lets the whole pipeline run with no Discord webhook and no creds.
+        print(json.dumps(body, indent=2, default=str))
+        return
+    if not url:
+        raise RuntimeError("DISCORD_WEBHOOK_URL is not set")
     requests.post(url, json=body, timeout=15).raise_for_status()
 
 

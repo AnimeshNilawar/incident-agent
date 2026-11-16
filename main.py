@@ -24,9 +24,8 @@ COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS", "1800"))
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    for key in ("DISCORD_WEBHOOK_URL",):
-        if not os.getenv(key):
-            raise RuntimeError(f"{key} is not set")
+    if os.getenv("DRY_RUN") != "1" and not os.getenv("DISCORD_WEBHOOK_URL"):
+        raise RuntimeError("DISCORD_WEBHOOK_URL is not set")
     yield
 
 
@@ -59,6 +58,15 @@ def handle(incident: Incident) -> None:
     notify.post(incident, summarize(incident, evidence), evidence)
 
 
+async def _raw(request: Request) -> dict:
+    """DEBUG_RAW=1 prints the untouched webhook body so a new sender can be verified."""
+    raw = await request.body()
+    if os.getenv("DEBUG_RAW") == "1":
+        print("RAW WEBHOOK:", raw.decode("utf-8", "replace"))
+    payload = await request.json() if raw else {}
+    return payload
+
+
 @app.post("/hook/grafana")
 async def grafana(
     request: Request,
@@ -66,7 +74,7 @@ async def grafana(
     x_webhook_secret: str | None = Header(default=None),
 ):
     _authorise(x_webhook_secret)
-    incident = parse_grafana(await request.json())
+    incident = parse_grafana(await _raw(request))
     background.add_task(handle, incident)
     return {"ok": True, "service": incident.service}
 
@@ -78,7 +86,7 @@ async def posthog(
     x_webhook_secret: str | None = Header(default=None),
 ):
     _authorise(x_webhook_secret)
-    incident = parse_posthog(await request.json())
+    incident = parse_posthog(await _raw(request))
     background.add_task(handle, incident)
     return {"ok": True, "service": incident.service}
 

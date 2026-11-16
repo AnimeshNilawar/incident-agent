@@ -112,7 +112,8 @@ Repos: backend `Micuppa/Spring-backend` (deploys from `New-features`), frontend 
 
 | File | Job |
 |---|---|
-| `main.py` | FastAPI receiver, secret check, cooldown, background pipeline |
+| `main.py` | FastAPI receiver, secret check, cooldown, dispatch (inline or Cloud Tasks) |
+| `tasks.py` | Cloud Tasks enqueue, OIDC verification for `/task/run`, queue depth |
 | `alert.py` | Normalise both webhook payloads → `Incident`; alert-title → service routing |
 | `sources.py` | Cloud Run logs, Cloud Run revisions (commit-sha), PostHog HogQL |
 | `digest.py` | Collapse 500 log lines into ~12 signatures |
@@ -135,6 +136,8 @@ python test_digest.py
 python simulate.py          # preview the Discord message, no posting
 uvicorn main:app --host 0.0.0.0 --port 8080
 ```
+
+Locally `DISPATCH=inline`, so the pipeline runs in a background task and no queue is needed. On Cloud Run it must be `DISPATCH=cloudtasks` — see Deploy.
 
 **The agent listens on port 8080.** In a second terminal:
 
@@ -179,14 +182,70 @@ roles/run.viewer
 - **Only the latest revision is inspected**, so a deploy that is *not* the trigger still gets reported as "Changed". `minutes_before` is what makes that readable.
 - **No code-context tier.** Deferred on purpose: deploy time + commit SHA covers most of the value at zero risk.
 
-## Deploy
+## Deploy — free tier, via Cloud Tasks
+
+Cloud Run's free tier requires default CPU throttling, which kills work started after the response. So the webhooks only enqueue and Cloud Tasks calls `POST /task/run`, where CPU is guaranteed. `--min-instances=0`, no `--no-cpu-throttling`, and Cloud Tasks' 1M free operations/month means this runs at **$0** at Micuppa's volume.
 
 ```bash
-gcloud run deploy incident-agent --source . --region asia-south1 --project micuppa \
-  --max-instances=1 --allow-unauthenticated \
-  --set-env-vars GCP_PROJECT=micuppa,GCP_REGION=asia-south1,POSTHOG_API_HOST=https://us.posthog.com,POSTHOG_PROJECT_ID=<id> \
-  --set-secrets DISCORD_WEBHOOK_URL=discord-webhook:latest,WEBHOOK_SECRET=webhook-secret:latest,POSTHOG_API_KEY=posthog-key:latest
+export PROJECT=micuppa REGION=asia-south1 SERVICE=incident-agent
+
+gcloud services enable run.googleapis.com cloudtasks.googleapis.com \
+  secretmanager.googleapis.com cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com --project=$PROJECT
+
+# Two service accounts: one runs the service, one is the queue's caller.
+gcloud iam service-accounts create incident-agent --project=$PROJECT
+gcloud iam service-accounts create incident-agent-invoker --project=$PROJECT
+RUNTIME=incident-agent@$PROJECT.iam.gserviceaccount.com
+INVOKER=incident-agent-invoker@$PROJECT.iam.gserviceaccount.com
+
+# Read-only, exactly what the collectors need.
+for ROLE in roles/logging.viewer roles/run.viewer roles/secretmanager.secretAccessor; do
+  gcloud projects add-iam-policy-binding $PROJECT --member=serviceAccount:$RUNTIME --role=$ROLE
+done
 ```
 
-The service account needs `roles/logging.viewer` and `roles/run.viewer` (read-only, nothing else).
-The endpoint must be publicly reachable for Grafana Cloud to POST to it; the shared secret is the gate.
+Create the secrets (values never go into the deploy command):
+
+```bash
+printf '%s' "$DISCORD_WEBHOOK_URL" | gcloud secrets create discord-webhook --data-file=-
+printf '%s' "$WEBHOOK_SECRET"     | gcloud secrets create webhook-secret  --data-file=-
+printf '%s' "$LLM_API_KEY"        | gcloud secrets create llm-key         --data-file=-
+printf '%s' "$POSTHOG_API_KEY"    | gcloud secrets create posthog-key     --data-file=-
+```
+
+Deploy in **inline** mode first — `SERVICE_URL` is not known until the service exists:
+
+```bash
+gcloud run deploy $SERVICE --source . --region=$REGION --project=$PROJECT \
+  --min-instances=0 --max-instances=1 --timeout=300 \
+  --service-account=$RUNTIME --allow-unauthenticated \
+  --set-env-vars=GCP_PROJECT=$PROJECT,GCP_REGION=$REGION,DISPATCH=inline,\
+LLM_MODEL=gemini-3.6-flash,LLM_FALLBACK_MODELS=gemini-flash-lite-latest,LLM_TIMEOUT=45,\
+POSTHOG_HOST=https://d.micuppa.com,POSTHOG_PROJECT_ID=547934,DISPLAY_TZ=Asia/Kolkata \
+  --set-secrets=DISCORD_WEBHOOK_URL=discord-webhook:latest,WEBHOOK_SECRET=webhook-secret:latest,\
+LLM_API_KEY=llm-key:latest,POSTHOG_API_KEY=posthog-key:latest
+
+URL=$(gcloud run services describe $SERVICE --region=$REGION --format='value(status.url)')
+gcloud tasks queues create incident-agent --location=$REGION --project=$PROJECT
+gcloud run services add-iam-policy-binding $SERVICE --region=$REGION \
+  --member=serviceAccount:$INVOKER --role=roles/run.invoker
+```
+
+Then switch the dispatcher on:
+
+```bash
+gcloud run services update $SERVICE --region=$REGION \
+  --update-env-vars=DISPATCH=cloudtasks,SERVICE_URL=$URL,TASKS_QUEUE=incident-agent,TASKS_SA_EMAIL=$INVOKER
+```
+
+Point both senders at the new URL:
+
+```bash
+python setup_routing.py --url $URL/api/v1/webhooks/grafana
+# and in PostHog: the destination URL becomes $URL/hook/posthog?secret=...
+```
+
+Verify with `curl $URL/healthz` — it should show `"dispatch":"cloudtasks"` and a `queue_depth`. A stuck backlog is only visible there and in the Cloud Tasks console, nowhere in Grafana.
+
+`--max-instances=1` is still required: the dedupe cooldown is in-process. `--timeout=300` gives one incident room to finish.

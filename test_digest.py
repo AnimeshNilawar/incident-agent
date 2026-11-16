@@ -146,6 +146,44 @@ def test_posthog_templated_body():
     assert incident.links["posthog"].startswith("https://")
 
 
+def test_task_payload_round_trips():
+    """The queue carries the Incident as JSON; nothing may be lost in the hop."""
+    from datetime import datetime, timezone
+
+    from models import Incident
+
+    original = Incident(
+        group_key="posthog:abc",
+        source="posthog",
+        title="PostHog frontend error",
+        service="web-app",
+        status="firing",
+        starts_at=datetime(2026, 11, 16, 8, 49, 12, tzinfo=timezone.utc),
+        links={"posthog": "https://x"},
+        annotations={"value": "error"},
+    )
+    restored = Incident.model_validate_json(original.model_dump_json())
+    assert restored == original
+
+
+def test_task_runner_rejects_missing_oidc():
+    import tasks
+
+    try:
+        tasks.verify(None)
+    except Exception as exc:
+        assert "OIDC" in str(exc), exc
+    else:
+        raise AssertionError("no token should be rejected")
+
+    try:
+        tasks.verify("Basic abc")
+    except Exception as exc:
+        assert "OIDC" in str(exc), exc
+    else:
+        raise AssertionError("non-bearer should be rejected")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

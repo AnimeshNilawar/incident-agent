@@ -1,4 +1,9 @@
-"""Webhook receiver. Two endpoints, both ack immediately and work in the background.
+"""Webhook receiver.
+
+Two modes:
+  DISPATCH=inline      (default, local dev) run the pipeline in a background task
+  DISPATCH=cloudtasks  enqueue the incident; /task/run does the work inside a request
+                       (required on Cloud Run's free tier — see tasks.py)
 
 Run locally:  uvicorn main:app --port 8080
 """
@@ -14,10 +19,13 @@ import config  # noqa: F401  (loads .env before anything reads os.environ)
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
 
 import notify
+import tasks
 from alert import parse_grafana, parse_posthog
 from models import Incident
 from sources import collect
 from summarize import summarize
+
+DISPATCH = os.getenv("DISPATCH", "inline")
 
 # shortcut: in-process cooldown, so Cloud Run must stay at max-instances=1.
 # Move to Firestore keyed on group_key when you scale out.
@@ -29,6 +37,10 @@ COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS", "1800"))
 async def lifespan(_: FastAPI):
     if os.getenv("DRY_RUN") != "1" and not os.getenv("DISCORD_WEBHOOK_URL"):
         raise RuntimeError("DISCORD_WEBHOOK_URL is not set")
+    if DISPATCH == "cloudtasks":
+        for key in ("TASKS_QUEUE", "SERVICE_URL", "TASKS_SA_EMAIL"):
+            if not os.getenv(key):
+                raise RuntimeError(f"{key} is not set (required when DISPATCH=cloudtasks)")
     yield
 
 
@@ -86,6 +98,13 @@ def handle(incident: Incident) -> None:
     notify.post(incident, summarize(incident, evidence), evidence)
 
 
+def _dispatch(incident: Incident, background: BackgroundTasks) -> None:
+    if DISPATCH == "cloudtasks":
+        tasks.enqueue(incident)  # synchronous: a failure must surface as 500
+    else:
+        background.add_task(handle, incident)
+
+
 async def _raw(request: Request) -> dict:
     """DEBUG_RAW=1 prints the untouched webhook body so a new sender can be verified."""
     raw = await request.body()
@@ -105,7 +124,7 @@ async def grafana(
 ):
     _authorise(x_webhook_secret, authorization)
     incident = parse_grafana(await _raw(request))
-    background.add_task(handle, incident)
+    _dispatch(incident, background)
     return {"ok": True, "service": incident.service}
 
 
@@ -120,10 +139,22 @@ async def posthog(
     # `?secret=` exists because some webhook senders cannot set headers.
     _authorise(x_webhook_secret or secret, authorization)
     incident = parse_posthog(await _raw(request))
-    background.add_task(handle, incident)
+    _dispatch(incident, background)
     return {"ok": True, "service": incident.service}
+
+
+@app.post("/task/run", include_in_schema=False)
+async def run_task(request: Request, authorization: str | None = Header(default=None)):
+    """Called by Cloud Tasks with an OIDC token. Runs synchronously: CPU is guaranteed."""
+    tasks.verify(authorization)
+    incident = Incident.model_validate(await request.json())
+    handle(incident)
+    return {"ok": True, "service": incident.service, "group_key": incident.group_key}
 
 
 @app.get("/healthz")
 async def healthz():
-    return {"ok": True}
+    body = {"ok": True, "dispatch": DISPATCH}
+    if DISPATCH == "cloudtasks":
+        body["queue_depth"] = tasks.depth()
+    return body

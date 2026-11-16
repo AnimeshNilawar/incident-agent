@@ -121,9 +121,19 @@ def summarize(incident: Incident, evidence: Evidence) -> IncidentSummary:
     last = "no models configured"
     for model in MODELS:
         try:
-            return IncidentSummary.model_validate_json(_json_only(_call(model, prompt)))
+            text = _json_only(_call(model, prompt))
         except Exception as exc:
             last = f"{model}: {type(exc).__name__}"
+            print(f"llm: {model} failed ({type(exc).__name__}), trying next", flush=True)
+            continue
+        try:
+            summary = IncidentSummary.model_validate_json(text)
+        except Exception as exc:
+            last = f"{model}: unusable json"
+            print(f"llm: {model} returned unusable json ({type(exc).__name__}), trying next", flush=True)
+            continue
+        print(f"llm: {model} answered", flush=True)
+        return summary
     return _fallback(incident, evidence, last)
 
 

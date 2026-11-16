@@ -73,7 +73,11 @@ def post(incident: Incident, summary: IncidentSummary, evidence: Evidence) -> No
         return
     if not url:
         raise RuntimeError("DISCORD_WEBHOOK_URL is not set")
-    requests.post(url, json=body, timeout=15).raise_for_status()
+    # wait=true makes Discord return the created message, so a bad webhook or a
+    # malformed embed raises here instead of vanishing.
+    response = requests.post(url, params={"wait": "true"}, json=body, timeout=15)
+    response.raise_for_status()
+    print(f"discord: posted message {response.json().get('id')}", flush=True)
 
 
 def _icon(status: str) -> str:

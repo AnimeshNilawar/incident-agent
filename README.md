@@ -49,30 +49,34 @@ PostHog error tracking emits three **internal events**, not insights alerts — 
 
 All three are `internal_destination` (Discord-formatted). **Applied 2026-11-16:** all three now post to the agent's Discord channel (`1571775906601762876`), so error alerts and incident summaries share one timeline. Previously they went to a separate channel (`1542056811404853349`).
 
-A fourth destination now feeds the agent:
+A fourth destination feeds the agent:
 
 | | |
 |---|---|
 | Name | `Incident agent - error spike` |
 | ID | `01a1e369-ba81-0000-4915-84f4296942d2` |
 | Template | `template-webhook` (HTTP Webhook) — `native-webhook` is UI-only and rejects API creation |
-| Fires on | `internal-events` → `$error_tracking_issue_spiking` only |
+| Fires on | **regular `$exception` events** (source `events`) |
 | URL | `https://<ngrok-domain>/hook/posthog?secret=<WEBHOOK_SECRET>` |
+
+**Why `$exception` and not `$error_tracking_issue_created`:** a custom webhook destination cannot consume `internal-events`. That was verified the hard way — the destination was configured for `$error_tracking_issue_created`/`_spiking` with correct filters *and* correct compiled bytecode, the raw `internal_destination` fired twice for the same event, and the custom destination logged **0 invocations**. `internal-events` is reserved for PostHog's own notification functions. So the agent subscribes to the underlying `$exception` event and dedupes itself.
 
 Body (a contract, not a guess — `parse_posthog()` reads exactly these keys):
 
 ```json
 {
-  "title": "PostHog error spike",
+  "title": "PostHog frontend error",
   "service": "web-app",
   "status": "firing",
-  "fingerprint": "{event.properties.fingerprint}",
-  "value": "{event.properties.current_bucket_value}",
+  "fingerprint": "{event.properties.$exception_fingerprint}",
+  "value": "{event.properties.$exception_level}",
   "url": "{project.url}/error_tracking"
 }
 ```
 
 The body is deliberately static-plus-numbers: exception names and descriptions routinely contain quotes and newlines, which would produce invalid JSON inside a PostHog template. The agent fetches the actual exception types/messages/pages itself via HogQL, so nothing is lost.
+
+Because this fires per `$exception` **event**, not per issue, `fingerprint` does the dedupe: the agent suppresses repeats of the same `$exception_fingerprint` for `COOLDOWN_SECONDS` (1800). Cost of a suppressed repeat is one HTTP round trip — the collectors and LLM never run.
 
 > PostHog's invoke API renders the template but **mocks `fetch`**, so it proves the payload and sends nothing. A real delivery needs a live spiking event.
 

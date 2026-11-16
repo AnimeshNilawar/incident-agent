@@ -237,6 +237,16 @@ LLM_API_KEY=llm-key:latest,POSTHOG_API_KEY=posthog-key:latest
 
 URL=$(gcloud run services describe $SERVICE --region=$REGION --format='value(status.url)')
 gcloud tasks queues create incident-agent --location=$REGION --project=$PROJECT
+
+# The runtime SA enqueues, reads depth, and must be allowed to ACT AS the invoker
+# SA so Cloud Tasks can mint the OIDC token. Without the actAs binding the
+# webhook fails with 500 "lacks iam.serviceAccounts.actAs".
+gcloud tasks queues add-iam-policy-binding incident-agent --location=$REGION --project=$PROJECT \
+  --member=serviceAccount:$RUNTIME --role=roles/cloudtasks.enqueuer
+gcloud tasks queues add-iam-policy-binding incident-agent --location=$REGION --project=$PROJECT \
+  --member=serviceAccount:$RUNTIME --role=roles/cloudtasks.viewer
+gcloud iam service-accounts add-iam-policy-binding $INVOKER --project=$PROJECT \
+  --member=serviceAccount:$RUNTIME --role=roles/iam.serviceAccountUser
 gcloud run services add-iam-policy-binding $SERVICE --region=$REGION \
   --member=serviceAccount:$INVOKER --role=roles/run.invoker
 ```
@@ -255,6 +265,8 @@ python setup_routing.py --url $URL/api/v1/webhooks/grafana
 # and in PostHog: the destination URL becomes $URL/hook/posthog?secret=...
 ```
 
-Verify with `curl $URL/healthz` — it should show `"dispatch":"cloudtasks"` and a `queue_depth`. A stuck backlog is only visible there and in the Cloud Tasks console, nowhere in Grafana.
+Verify with `curl $URL/health` — it should show `"dispatch":"cloudtasks"` and a `queue_depth`. A stuck backlog is only visible there and in the Cloud Tasks console, nowhere in Grafana.
+
+> **Use `/health`, not `/healthz`.** Google's front end intercepts `/healthz` on `*.run.app` and returns its own 404 — the request never reaches the container. `/healthz` still exists as a local alias, and the app registers both.
 
 `--max-instances=1` is still required: the dedupe cooldown is in-process. `--timeout=300` gives one incident room to finish.

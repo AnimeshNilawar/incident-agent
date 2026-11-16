@@ -152,7 +152,8 @@ async def run_task(request: Request, authorization: str | None = Header(default=
     return {"ok": True, "service": incident.service, "group_key": incident.group_key}
 
 
-@app.get("/healthz")
+@app.get("/health")
+@app.get("/healthz")  # local alias; Google's edge intercepts /healthz on *.run.app
 async def healthz():
     body = {"ok": True, "dispatch": DISPATCH}
     if DISPATCH == "cloudtasks":

@@ -68,11 +68,14 @@ Body (a contract, not a guess — `parse_posthog()` reads exactly these keys):
   "title": "PostHog frontend error",
   "service": "web-app",
   "status": "firing",
+  "started_at": "{event.timestamp}",
   "fingerprint": "{event.properties.$exception_fingerprint}",
   "value": "{event.properties.$exception_level}",
   "url": "{project.url}/error_tracking"
 }
 ```
+
+`started_at` is not optional: without it the summary shows `Started: unknown` and the deploy correlation degrades to "unknown time before the alert". `{event.timestamp}` resolves to ISO UTC and the agent converts it to IST.
 
 The body is deliberately static-plus-numbers: exception names and descriptions routinely contain quotes and newlines, which would produce invalid JSON inside a PostHog template. The agent fetches the actual exception types/messages/pages itself via HogQL, so nothing is lost.
 

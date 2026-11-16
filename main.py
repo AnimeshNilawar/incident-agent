@@ -3,6 +3,8 @@
 Run locally:  uvicorn main:app --port 8080
 """
 
+import base64
+import binascii
 import hmac
 import os
 import time
@@ -33,9 +35,26 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="micuppa incident agent", lifespan=lifespan)
 
 
-def _authorise(secret: str | None) -> None:
+def _from_authorization(value: str | None) -> str:
+    """Grafana webhook contact points send Basic auth, not custom headers."""
+    if not value:
+        return ""
+    scheme, _, credentials = value.partition(" ")
+    if scheme.lower() == "bearer":
+        return credentials.strip()
+    if scheme.lower() == "basic":
+        try:
+            decoded = base64.b64decode(credentials).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            return ""
+        return decoded.partition(":")[2]
+    return ""
+
+
+def _authorise(secret: str | None, authorization: str | None = None) -> None:
     expected = os.environ["WEBHOOK_SECRET"]
-    if not secret or not hmac.compare_digest(secret, expected):
+    provided = secret or _from_authorization(authorization)
+    if not provided or not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="bad secret")
 
 
@@ -74,8 +93,9 @@ async def grafana(
     request: Request,
     background: BackgroundTasks,
     x_webhook_secret: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ):
-    _authorise(x_webhook_secret)
+    _authorise(x_webhook_secret, authorization)
     incident = parse_grafana(await _raw(request))
     background.add_task(handle, incident)
     return {"ok": True, "service": incident.service}
@@ -86,8 +106,9 @@ async def posthog(
     request: Request,
     background: BackgroundTasks,
     x_webhook_secret: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ):
-    _authorise(x_webhook_secret)
+    _authorise(x_webhook_secret, authorization)
     incident = parse_posthog(await _raw(request))
     background.add_task(handle, incident)
     return {"ok": True, "service": incident.service}

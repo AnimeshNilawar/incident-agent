@@ -14,6 +14,7 @@ import os
 import requests
 
 from models import Evidence, Incident, IncidentSummary
+from tz import to_display
 
 BASE_URL = os.getenv(
     "LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -54,13 +55,13 @@ def _prompt(incident: Incident, evidence: Evidence) -> str:
         f"Alert: {incident.title}",
         f"Service: {incident.service}",
         f"Status: {incident.status}",
-        f"Started: {incident.starts_at}",
+        f"Started: {to_display(incident.starts_at)}",
         f"Alert annotations: {incident.annotations}",
     ]
     if evidence.deploy:
         d = evidence.deploy
         lines.append(
-            f"Latest deploy: {d.revision} at {d.created_at} "
+            f"Latest deploy: {d.revision} at {to_display(d.created_at)} "
             f"({d.minutes_before} min before the alert), commit {d.commit_sha}"
         )
     if evidence.logs:
@@ -143,7 +144,8 @@ def _fallback(incident: Incident, evidence: Evidence, reason: str) -> IncidentSu
     if evidence.deploy:
         d = evidence.deploy
         observed.append(
-            f"deploy {d.revision} at {d.created_at} ({d.minutes_before} min before), commit {d.commit_sha}"
+            f"deploy {d.revision} at {to_display(d.created_at)} "
+            f"({d.minutes_before} min before), commit {d.commit_sha}"
         )
     observed += [f"log x{c.count}: {c.signature}" for c in evidence.logs[:5]]
     observed += [

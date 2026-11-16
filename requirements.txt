@@ -3,5 +3,6 @@ uvicorn==0.54.0
 pydantic==2.14.3
 PyYAML==6.0.3
 requests==2.34.2
+tzdata==2026.6
 google-cloud-logging==3.17.0
 google-cloud-run==0.16.3

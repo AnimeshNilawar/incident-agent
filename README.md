@@ -33,9 +33,27 @@ Contact points: `email-contact` exists three times (email, oncall, **webhook**),
 
 ## LLM reality check (measured, not assumed)
 
-`gemini-3.8-flash` — the model you specified — **read-timed-out at 90s**. Seconds later `gemini-3.7-flash` and `gemini-flash-latest` both returned **503 "high demand"**. Only `gemini-3.6-flash` and the flash-lite models answered cleanly. Also: `gemini-2.5-flash` now returns 404 "no longer available to new users".
+`gemini-3.8-flash` **failed on nearly every call** on 2026-11-16 — read-timeouts at 90s, and `gemini-3.7-flash` / `gemini-flash-latest` returned **503 "high demand"** within the same minute. `gemini-2.5-flash` now returns 404 "no longer available to new users". Only `gemini-3.6-flash` and the flash-lite models answered reliably.
 
-So `summarize.py` tries `LLM_MODEL` then `LLM_FALLBACK_MODELS` in order, and still posts a deterministic summary if every model fails. Gemini 3 models emit thinking tokens, so `max_tokens=2048` — 60 was enough to return a truncated `{`.
+So **`gemini-3.6-flash` is the primary**, with `gemini-flash-lite-latest` as the only fallback. If every model fails, a deterministic summary is still posted — never silence. Gemini 3 emits thinking tokens, so `max_tokens=2048`; 60 was enough to return a truncated `{`.
+
+## Routing (already applied)
+
+`setup_routing.py` created the `incident-agent` webhook contact point and added one child route to the notification policy:
+
+```
+root  receiver=empty                                  (untouched, on purpose)
+ └── route: grafana_folder =~ "Micuppa Production|Grafana SLO|Prod-eng"
+           receiver=incident-agent, group_by=[grafana_folder, alertname]
+```
+
+That is all 12 Micuppa rules. The root receiver is deliberately **not** changed — pointing it at `incident-agent` would send the hundreds of Grafana Cloud / Asserts / Kubernetes rules to Discord too.
+
+Re-run it whenever the ngrok domain changes:
+
+```bash
+python setup_routing.py --url https://<domain>/api/v1/webhooks/grafana
+```
 | Frontend alerts exist? | **No** PostHog alerts configured yet. The frontend path is untested until you create one. |
 
 Repos: backend `Micuppa/Spring-backend` (deploys from `New-features`), frontend `Micuppa/main-next-website` (deploys from `main`). Neither is cloned into the agent image yet — the code-context tier is deliberately not built.
@@ -51,6 +69,8 @@ Repos: backend `Micuppa/Spring-backend` (deploys from `New-features`), frontend 
 | `summarize.py` | LLM call with model fallback chain; deterministic fallback if all fail |
 | `notify.py` | Discord embed (`DRY_RUN=1` prints it instead of posting) |
 | `config.py` | Loads `.env` for local runs (Cloud Run env vars win) |
+| `tz.py` | Renders times in `DISPLAY_TZ` (default `Asia/Kolkata` / IST) |
+| `setup_routing.py` | Creates the contact point + notification-policy route (idempotent) |
 | `services.yaml` | Service registry, label aliases, alert-title map |
 | `test_digest.py` | Checks clustering + routing + payload parsing |
 | `simulate.py` | Full pipeline run with real creds, prints the Discord payload |
@@ -62,9 +82,25 @@ Repos: backend `Micuppa/Spring-backend` (deploys from `New-features`), frontend 
 python -m venv .venv && .venv\Scripts\activate
 pip install -r requirements.txt
 python test_digest.py
-python simulate.py          # preview the Discord message, no credentials needed
-uvicorn main:app --port 8080
+python simulate.py          # preview the Discord message, no posting
+uvicorn main:app --host 0.0.0.0 --port 8080
 ```
+
+**The agent listens on port 8080.** In a second terminal:
+
+```bash
+ngrok http 8080
+```
+
+Then point Grafana at `https://<ngrok-domain>/api/v1/webhooks/grafana` (the `incident-agent` contact point already uses `removal-pavilion-sulfur.ngrok-free.dev`). If ngrok gives you a different domain, re-run:
+
+```bash
+python setup_routing.py --url https://<new-domain>/api/v1/webhooks/grafana
+```
+
+Test it from Grafana: **Alerting → Contact points → `incident-agent` → Test**. That exercises Grafana → ngrok → this app → Discord for real.
+
+> `--host 0.0.0.0` matters on Windows: bound to `127.0.0.1` only, ngrok may still reach it, but other devices cannot.
 
 Then wire it up:
 
@@ -83,6 +119,8 @@ roles/run.viewer
 
 ## Known gaps
 
+- **Notification-policy root receiver is `empty`.** Deliberately left alone: Micuppa rules route through the child route, everything else still goes nowhere. If you want the Grafana Cloud / Asserts / Kubernetes rules delivered somewhere, that is a separate decision.
+- **The `Grafana SLO` folder match is title-based**, so any future non-Micuppa SLO alerts in that folder will also reach Discord.
 - **No `service` label on any of the 12 rules** — and no `resource.label.service_name` either. Routing is by alert title. Works today, breaks silently on rename. Fix: add `labels: {service: micuppa-backend-india}` to each rule; `alert_map` then becomes a fallback only.
 - **PostHog alert payload shape is still a guess.** Verify with `DEBUG_RAW=1` and one real delivery.
 - **No frontend alerts exist yet**, so nothing exercises the PostHog path. Frontend is Next.js on Cloud Run, so a Grafana 5xx alert works there too — worth adding alongside the PostHog one.

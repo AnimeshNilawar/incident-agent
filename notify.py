@@ -6,6 +6,7 @@ import os
 import requests
 
 from models import Evidence, Incident, IncidentSummary
+from tz import to_display
 
 COLOURS = {"firing": 0xE74C3C, "resolved": 0x2ECC71}
 CONFIDENCE = {"low": "⚠️ low", "medium": "⚠️ medium", "high": "✅ high"}
@@ -38,11 +39,19 @@ def post(incident: Incident, summary: IncidentSummary, evidence: Evidence) -> No
             0,
             {
                 "name": "Changed",
-                "value": f"`{d.revision}` at {d.created_at:%H:%M} UTC "
-                f"({d.minutes_before} min before) · `{d.commit_sha or 'sha?'}`",
+                "value": f"`{d.revision}` at {to_display(d.created_at)} "
+                f"({d.minutes_before} min before the alert) · `{d.commit_sha or 'sha?'}`",
                 "inline": False,
             },
         )
+    fields.insert(
+        0,
+        {
+            "name": "Started",
+            "value": to_display(incident.starts_at),
+            "inline": False,
+        },
+    )
     if evidence.suppressed:
         fields.append(
             {

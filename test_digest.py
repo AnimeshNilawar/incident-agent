@@ -81,6 +81,28 @@ def test_grafana_payload():
     assert incident.links["grafana"].startswith("https://")
 
 
+def test_authorise_accepts_header_bearer_and_basic():
+    import base64
+    import os
+
+    os.environ["WEBHOOK_SECRET"] = "s3cret"
+    import main
+
+    basic = base64.b64encode(b"grafana-agent:s3cret").decode()
+    main._authorise("s3cret", None)          # X-Webhook-Secret header
+    main._authorise(None, f"Bearer s3cret")  # custom sender
+    main._authorise(None, f"Basic {basic}")  # Grafana webhook contact point
+
+    wrong = base64.b64encode(b"grafana-agent:nope").decode()
+    for bad in ["s3cret2", f"Basic {wrong}", "Bearer nope", None]:
+        try:
+            main._authorise(None, bad)
+        except Exception as exc:
+            assert "bad secret" in str(exc), exc
+        else:
+            raise AssertionError(f"{bad!r} should have been rejected")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

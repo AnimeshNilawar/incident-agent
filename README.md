@@ -47,17 +47,19 @@ PostHog error tracking emits three **internal events**, not insights alerts — 
 | `$error_tracking_issue_spiking` | "Post to Discord on issue spiking" ← the real alert |
 | `$error_tracking_issue_reopened` | "Post to Discord on issue reopened" |
 
-All three are `internal_destination` (Discord-formatted), posting to Discord webhook `1542056811404853349/...` — a *different* webhook from the agent's `1571775906601762876/...`. So error alerts currently land in a different channel than incident summaries.
+All three are `internal_destination` (Discord-formatted). **Applied 2026-11-16:** all three now post to the agent's Discord channel (`1571775906601762876`), so error alerts and incident summaries share one timeline. Previously they went to a separate channel (`1542056811404853349`).
 
-Add a fourth destination pointing at the agent:
+A fourth destination now feeds the agent:
 
-**Data pipelines → Destinations → New destination → Custom webhook**
+| | |
+|---|---|
+| Name | `Incident agent - error spike` |
+| ID | `01a1e369-ba81-0000-4915-84f4296942d2` |
+| Template | `template-webhook` (HTTP Webhook) — `native-webhook` is UI-only and rejects API creation |
+| Fires on | `internal-events` → `$error_tracking_issue_spiking` only |
+| URL | `https://<ngrok-domain>/hook/posthog?secret=<WEBHOOK_SECRET>` |
 
-- **Event**: `internal-events` → `$error_tracking_issue_spiking`
-- **URL**: `https://<ngrok-domain>/hook/posthog?secret=<WEBHOOK_SECRET>`
-- **Method**: POST
-- **Body type**: JSON
-- **Body**:
+Body (a contract, not a guess — `parse_posthog()` reads exactly these keys):
 
 ```json
 {
@@ -72,7 +74,7 @@ Add a fourth destination pointing at the agent:
 
 The body is deliberately static-plus-numbers: exception names and descriptions routinely contain quotes and newlines, which would produce invalid JSON inside a PostHog template. The agent fetches the actual exception types/messages/pages itself via HogQL, so nothing is lost.
 
-Those keys are now a **contract** in `parse_posthog()` — no guessing. `?secret=` is supported because PostHog destinations cannot always set custom headers.
+> PostHog's invoke API renders the template but **mocks `fetch`**, so it proves the payload and sends nothing. A real delivery needs a live spiking event.
 
 > ⚠️ None of this fires until frontend ingestion is restored (see below).
 

@@ -66,21 +66,28 @@ def latest_deploy(gcp_service: str, region: str, at: datetime | None) -> Deploy 
     )
 
 
+class NoEventsIngested(RuntimeError):
+    """PostHog has nothing at all in the window — silent, not 'all clear'."""
+
+
 def posthog_exceptions(since_minutes: int = 30) -> list[dict]:
     """PostHog Cloud Query API.
 
-    d.micuppa.com only proxies the ingest endpoint; the Query API must go to the
-    real cloud host (us.posthog.com or eu.posthog.com). Needs a personal API key
-    (phx_...), not the public phc_... project token.
+    d.micuppa.com proxies the whole API, so queries work through it too. Needs a
+    personal API key (phx_...), not the public phc_... project token.
+
+    PostHog stores exceptions as ARRAYS (`$exception_types`, `$exception_values`,
+    `$exception_list`), not the `$exception_type`/`$exception_message` scalars —
+    those read back as null. Verified against project 547934 on 2026-11-16.
     """
-    host = os.environ.get("POSTHOG_API_HOST", "https://us.posthog.com").rstrip("/")
+    host = os.environ.get("POSTHOG_HOST", "https://us.posthog.com").rstrip("/")
     key = os.environ["POSTHOG_API_KEY"]
     project = os.environ["POSTHOG_PROJECT_ID"]
     query = (
-        "SELECT properties.$current_url AS page, "
-        "properties.$exception_type AS type, "
-        "properties.$exception_message AS msg, count() AS n, "
-        "min(timestamp) AS first, max(timestamp) AS last "
+        "SELECT properties.$pathname AS page, "
+        "properties.$exception_types[1] AS type, "
+        "properties.$exception_values[1] AS message, "
+        "count() AS n, min(timestamp) AS first, max(timestamp) AS last "
         "FROM events WHERE event = '$exception' "
         f"AND timestamp > now() - interval {int(since_minutes)} minute "
         "GROUP BY 1,2,3 ORDER BY n DESC LIMIT 25"
@@ -93,8 +100,41 @@ def posthog_exceptions(since_minutes: int = 30) -> list[dict]:
     )
     response.raise_for_status()
     rows = response.json().get("results") or []
+    if not rows:
+        # Zero exceptions can mean "frontend is fine" OR "nothing is arriving".
+        # Distinguish them: no events at all is an ingestion failure, and must
+        # never be reported as a clean frontend.
+        total = _posthog_count(host, project, key, since_minutes)
+        if total == 0:
+            raise NoEventsIngested(
+                f"posthog: 0 events in the last {int(since_minutes)} min "
+                f"(ingestion looks down - frontend errors cannot be ruled out)"
+            )
+        return []
     names = ("page", "type", "message", "count", "first", "last")
-    return [dict(zip(names, row)) for row in rows]
+    out = []
+    for row in rows:
+        row = dict(zip(names, row))
+        # Some messages embed whole config blobs; keep the prompt affordable.
+        row["message"] = (row.get("message") or "")[:300]
+        out.append(row)
+    return out
+
+
+def _posthog_count(host: str, project: str, key: str, since_minutes: int) -> int:
+    query = (
+        "SELECT count() AS n FROM events "
+        f"WHERE timestamp > now() - interval {int(since_minutes)} minute"
+    )
+    response = requests.post(
+        f"{host}/api/projects/{project}/query/",
+        headers={"Authorization": f"Bearer {key}"},
+        json={"query": {"kind": "HogQLQuery", "query": query}},
+        timeout=20,
+    )
+    response.raise_for_status()
+    results = response.json().get("results") or [[0]]
+    return int(results[0][0] or 0)
 
 
 def collect(service: str, source: str, at: datetime | None) -> Evidence:
@@ -118,6 +158,8 @@ def collect(service: str, source: str, at: datetime | None) -> Evidence:
     if entry.get("source") == "posthog" or source == "posthog":
         try:
             evidence.frontend = posthog_exceptions()
+        except NoEventsIngested as exc:
+            evidence.failures.append(str(exc))
         except Exception as exc:
             evidence.failures.append(f"posthog: {type(exc).__name__}")
 

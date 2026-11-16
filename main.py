@@ -11,7 +11,7 @@ import time
 from contextlib import asynccontextmanager
 
 import config  # noqa: F401  (loads .env before anything reads os.environ)
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
 
 import notify
 from alert import parse_grafana, parse_posthog
@@ -115,8 +115,10 @@ async def posthog(
     background: BackgroundTasks,
     x_webhook_secret: str | None = Header(default=None),
     authorization: str | None = Header(default=None),
+    secret: str | None = Query(default=None),
 ):
-    _authorise(x_webhook_secret, authorization)
+    # `?secret=` exists because some webhook senders cannot set headers.
+    _authorise(x_webhook_secret or secret, authorization)
     incident = parse_posthog(await _raw(request))
     background.add_task(handle, incident)
     return {"ok": True, "service": incident.service}

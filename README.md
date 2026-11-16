@@ -76,6 +76,8 @@ The body is deliberately static-plus-numbers: exception names and descriptions r
 
 > PostHog's invoke API renders the template but **mocks `fetch`**, so it proves the payload and sends nothing. A real delivery needs a live spiking event.
 
+**Empty is ambiguous, so the agent checks.** Zero exceptions in 30 minutes normally means the frontend is healthy — but it also means nothing arrived. To tell them apart the agent probes `POSTHOG_INGESTION_PROBE_MINUTES` (default 360) of *any* events: if even that is empty, it reports `posthog: 0 events in the last 6h (ingestion looks down)` as a gap instead of implying a clean frontend. The probe window is deliberately much wider than the incident window because this site is low-traffic.
+
 > ⚠️ None of this fires until frontend ingestion is restored (see below).
 
 ## Grafana routing (already applied)

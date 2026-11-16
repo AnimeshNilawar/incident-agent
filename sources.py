@@ -23,6 +23,10 @@ NOISE = [
     if p
 ]
 
+# How far back to look when deciding whether ingestion is alive at all. Must be
+# much longer than the incident window on a low-traffic site.
+INGESTION_PROBE_MINUTES = int(os.getenv("POSTHOG_INGESTION_PROBE_MINUTES", "360"))
+
 
 def cloudrun_logs(gcp_service: str, at: datetime | None, limit: int = 500) -> tuple[list[LogCluster], int]:
     from google.cloud import logging as gcl
@@ -70,6 +74,10 @@ class NoEventsIngested(RuntimeError):
     """PostHog has nothing at all in the window — silent, not 'all clear'."""
 
 
+def _hours(minutes: int) -> str:
+    return f"{minutes / 60:.0f}h" if minutes >= 60 else f"{minutes} min"
+
+
 def posthog_exceptions(since_minutes: int = 30) -> list[dict]:
     """PostHog Cloud Query API.
 
@@ -102,12 +110,12 @@ def posthog_exceptions(since_minutes: int = 30) -> list[dict]:
     rows = response.json().get("results") or []
     if not rows:
         # Zero exceptions can mean "frontend is fine" OR "nothing is arriving".
-        # Distinguish them: no events at all is an ingestion failure, and must
-        # never be reported as a clean frontend.
-        total = _posthog_count(host, project, key, since_minutes)
+        # Distinguish them over a longer window than the incident window: this
+        # site is low-traffic, so 30 quiet minutes is normal, not an outage.
+        total = _posthog_count(host, project, key, INGESTION_PROBE_MINUTES)
         if total == 0:
             raise NoEventsIngested(
-                f"posthog: 0 events in the last {int(since_minutes)} min "
+                f"posthog: 0 events in the last {_hours(INGESTION_PROBE_MINUTES)} "
                 f"(ingestion looks down - frontend errors cannot be ruled out)"
             )
         return []

@@ -55,6 +55,14 @@ def _authorise(secret: str | None, authorization: str | None = None) -> None:
     expected = os.environ["WEBHOOK_SECRET"]
     provided = secret or _from_authorization(authorization)
     if not provided or not hmac.compare_digest(provided, expected):
+        # Never log the credential itself; the scheme is enough to diagnose.
+        scheme = (authorization or "none").partition(" ")[0] or "none"
+        print(
+            f"webhook: rejected — scheme={scheme} "
+            f"header_secret={'yes' if secret else 'no'} "
+            f"credential={'empty' if not provided else 'mismatch'}",
+            flush=True,
+        )
         raise HTTPException(status_code=401, detail="bad secret")
 
 

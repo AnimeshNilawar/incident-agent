@@ -42,11 +42,18 @@ def api(method: str, path: str, payload=None):
 
 
 def upsert_contact_point(url: str, secret: str) -> str:
+    # The secret goes in `settings.password`, not `secureSettings` — Grafana
+    # silently drops secureSettings here and stores an empty password, which
+    # then arrives as `Basic grafana-agent:` and gets a 401.
     body = {
         "name": CP_NAME,
         "type": "webhook",
-        "settings": {"httpMethod": "POST", "url": url, "username": "grafana-agent"},
-        "secureSettings": {"password": secret},
+        "settings": {
+            "httpMethod": "POST",
+            "url": url,
+            "username": "grafana-agent",
+            "password": secret,
+        },
         "disableResolveMessage": False,
     }
     existing = {cp["name"]: cp for cp in api("GET", "/api/v1/provisioning/contact-points")}
@@ -54,10 +61,23 @@ def upsert_contact_point(url: str, secret: str) -> str:
         uid = existing[CP_NAME]["uid"]
         api("PUT", f"/api/v1/provisioning/contact-points/{uid}", body)
         print(f"updated contact point {CP_NAME} ({uid}) -> {url}")
-        return uid
-    created = api("POST", "/api/v1/provisioning/contact-points", body)
-    print(f"created contact point {CP_NAME} -> {url}")
-    return created["uid"]
+    else:
+        uid = api("POST", "/api/v1/provisioning/contact-points", body)["uid"]
+        print(f"created contact point {CP_NAME} -> {url}")
+
+    stored = next(
+        cp
+        for cp in api("GET", "/api/v1/provisioning/contact-points")
+        if cp.get("uid") == uid
+    )
+    password = (stored.get("settings") or {}).get("password")
+    if not password or password == "":
+        raise SystemExit(
+            f"ERROR: {CP_NAME} has an empty password — Grafana will send a blank "
+            "credential and the app will answer 401."
+        )
+    print(f"verified: password is stored (reads back as {password!r})")
+    return uid
 
 
 def add_route() -> dict:

@@ -178,15 +178,18 @@ Grafana has three ways to route, and only one of them fans out:
 - **Duplicate contact-point names** — look like they fan out, but don't. Verified: `email-contact` existed three times (email, oncall, webhook); a firing rule with that receiver reached email and never reached the webhook.
 - **Notification policy with sibling routes** — the only real fan-out.
 
-The working setup:
+The working setup — three sibling routes, each must `continue` except the last:
 
 ```
 root receiver: email-contact          (unmatched alerts email; must be a REAL contact point)
-route 1: service =~ "micuppa-backend-india" -> incident-agent   continue: true
-route 2: service =~ "micuppa-backend-india" -> email-contact    continue: false
+route 1: service =~ "micuppa-backend-india" -> incident-agent   continue: true   (Discord, enriched)
+route 2: service =~ "micuppa-backend-india" -> email-contact    continue: true   (email)
+route 3: service =~ "micuppa-backend-india" -> oncall-alerts    continue: false  (Grafana OnCall -> phone push)
 ```
 
-`continue: true` on route 1 is what lets route 2 also fire. Both routes must match the same alerts. The 7 backend rules carry `service: micuppa-backend-india` and have **no** rule-level receiver, so the policy governs them.
+`continue: true` on every route but the last is what makes all three fire. The 7 backend rules carry `service: micuppa-backend-india` and have **no** rule-level receiver, so the policy governs them.
+
+Contact-point names must be unique for any of this to be predictable. `oncall-alerts` is the Grafana OnCall integration (mobile push) — it used to share the name `email-contact`, which is why the phone stopped buzzing when the names were deduplicated and only one route existed.
 
 **The 4 SLO burn-rate rules are still email-only.** The SLO app owns them, their rule-level receiver is `email-contact`, and the provisioning API rejects writes (`interval (0s)`). Change that in the SLO app UI, but note it accepts one contact point — so it's email *or* Discord for those four, not both.
 

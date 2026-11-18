@@ -195,6 +195,27 @@ Contact-point names must be unique for any of this to be predictable. `oncall-al
 
 Also: the contact point names had to become unique for any of this to be predictable — `oncall-alerts` and the duplicate webhook point were renamed/removed.
 
+## Severity routing (live)
+
+Rules carry `severity: critical|warning`; the policy decides channels.
+
+```
+root: email-contact
+critical -> incident-agent (continue) -> email-contact (continue) -> oncall-alerts (phone)
+warning  -> incident-agent, mute_time_intervals: ["night"]
+mute "night" = 01:00-08:00 Asia/Kolkata, every day
+```
+
+| Severity | Discord | Email | Phone |
+|---|---|---|---|
+| critical | ✅ | ✅ | ✅ |
+| warning | ✅ | ❌ | ❌ (muted 01:00-08:00) |
+
+Critical: Backend 5xx · Frontend 5xx · (SLO burn-rate critical, email-only — app-managed)
+Warning: P95 latency · CPU · memory · DB connections · DB queries · DB size
+
+Tested with one synthetic rule per severity: both reached Discord, critical additionally emailed and pushed. **A 5xx rule cannot be force-fired** — Cloud Monitoring emits no series when the count is zero, so the threshold never evaluates. That is correct behaviour, not a fault.
+
 ## Gotchas that cost real time
 
 **Rule-level `notification_settings.receiver` overrides the notification policy entirely.** All 12 Micuppa rules had `receiver: "email-contact"` set on the rule itself, so the policy route to `incident-agent` was never used — alerts only emailed. If alerts stop reaching Discord, check the rules, not the policy:

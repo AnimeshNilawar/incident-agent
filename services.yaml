@@ -30,6 +30,9 @@ alert_map:
 aliases:
   backend: micuppa-backend-india
   frontend: web-app
+  # Grafana rules label the frontend with its Cloud Run service name; the
+  # registry key is web-app, so map it through.
+  micuppa-frontend-india: web-app
 
 services:
   micuppa-backend-india:

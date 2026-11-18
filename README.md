@@ -170,6 +170,28 @@ roles/logging.viewer
 roles/run.viewer
 ```
 
+## Notification fan-out (email + Discord)
+
+Grafana has three ways to route, and only one of them fans out:
+
+- **Rule-level `notification_settings.receiver`** — one receiver, always wins, bypasses the policy tree. This is what was silently defeating everything.
+- **Duplicate contact-point names** — look like they fan out, but don't. Verified: `email-contact` existed three times (email, oncall, webhook); a firing rule with that receiver reached email and never reached the webhook.
+- **Notification policy with sibling routes** — the only real fan-out.
+
+The working setup:
+
+```
+root receiver: email-contact          (unmatched alerts email; must be a REAL contact point)
+route 1: service =~ "micuppa-backend-india" -> incident-agent   continue: true
+route 2: service =~ "micuppa-backend-india" -> email-contact    continue: false
+```
+
+`continue: true` on route 1 is what lets route 2 also fire. Both routes must match the same alerts. The 7 backend rules carry `service: micuppa-backend-india` and have **no** rule-level receiver, so the policy governs them.
+
+**The 4 SLO burn-rate rules are still email-only.** The SLO app owns them, their rule-level receiver is `email-contact`, and the provisioning API rejects writes (`interval (0s)`). Change that in the SLO app UI, but note it accepts one contact point — so it's email *or* Discord for those four, not both.
+
+Also: the contact point names had to become unique for any of this to be predictable — `oncall-alerts` and the duplicate webhook point were renamed/removed.
+
 ## Gotchas that cost real time
 
 **Rule-level `notification_settings.receiver` overrides the notification policy entirely.** All 12 Micuppa rules had `receiver: "email-contact"` set on the rule itself, so the policy route to `incident-agent` was never used — alerts only emailed. If alerts stop reaching Discord, check the rules, not the policy:

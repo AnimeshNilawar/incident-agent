@@ -12,11 +12,13 @@ import base64
 import binascii
 import hmac
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 
 import config  # noqa: F401  (loads .env before anything reads os.environ)
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
+from starlette.concurrency import run_in_threadpool
 
 import notify
 import tasks
@@ -27,9 +29,11 @@ from summarize import summarize
 
 DISPATCH = os.getenv("DISPATCH", "inline")
 
-# shortcut: in-process cooldown, so Cloud Run must stay at max-instances=1.
-# Move to Firestore keyed on group_key when you scale out.
+# shortcut: in-process cooldown. Still requires max-instances=1, but the lock
+# makes it correct at containerConcurrency > 1 — two concurrent tasks for the
+# same fingerprint can no longer both pass the check.
 _SEEN: dict[str, float] = {}
+_SEEN_LOCK = threading.Lock()
 COOLDOWN_SECONDS = int(os.getenv("COOLDOWN_SECONDS", "1800"))
 
 
@@ -80,11 +84,12 @@ def _authorise(secret: str | None, authorization: str | None = None) -> None:
 
 def _throttled(group_key: str) -> bool:
     now = time.time()
-    _SEEN.update({k: v for k, v in _SEEN.items() if now - v < COOLDOWN_SECONDS})
-    if group_key in _SEEN:
-        return True
-    _SEEN[group_key] = now
-    return False
+    with _SEEN_LOCK:
+        _SEEN.update({k: v for k, v in _SEEN.items() if now - v < COOLDOWN_SECONDS})
+        if group_key in _SEEN:
+            return True
+        _SEEN[group_key] = now
+        return False
 
 
 def handle(incident: Incident) -> None:
@@ -145,10 +150,15 @@ async def posthog(
 
 @app.post("/task/run", include_in_schema=False)
 async def run_task(request: Request, authorization: str | None = Header(default=None)):
-    """Called by Cloud Tasks with an OIDC token. Runs synchronously: CPU is guaranteed."""
+    """Called by Cloud Tasks with an OIDC token. Runs synchronously: CPU is guaranteed.
+
+    handle() must go to a thread: running it inline blocks the event loop for the
+    whole pipeline (~40-60s), so every webhook arriving behind it waits. That was
+    measured as 56s webhook latency with containerConcurrency=10.
+    """
     tasks.verify(authorization)
     incident = Incident.model_validate(await request.json())
-    handle(incident)
+    await run_in_threadpool(handle, incident)
     return {"ok": True, "service": incident.service, "group_key": incident.group_key}
 
 

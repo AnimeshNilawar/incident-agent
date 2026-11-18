@@ -7,3 +7,4 @@ tzdata==2026.6
 google-cloud-logging==3.17.0
 google-cloud-run==0.16.3
 google-cloud-tasks==2.26.0
+google-cloud-monitoring==2.32.0

@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -10,6 +11,8 @@ from digest import cluster_logs
 from models import Deploy, Evidence, LogCluster
 
 PROJECT = os.getenv("GCP_PROJECT", "micuppa")
+
+FRONTEND_ERROR_METRIC = "custom.googleapis.com/micuppa/frontend_exceptions_30m"
 
 # Observed in production on 2026-11-16: the only ERROR lines for a 5xx alert were
 # OpenTelemetry exporter retries. Those are telemetry noise, not user-facing
@@ -145,6 +148,42 @@ def _posthog_count(host: str, project: str, key: str, since_minutes: int) -> int
     return int(results[0][0] or 0)
 
 
+def publish_frontend_metric(count: int) -> None:
+    """Publish the frontend exception count as a Cloud Monitoring gauge.
+
+    Grafana can then alert on it through the stackdriver datasource, which is a
+    path we know evaluates correctly. (Querying PostHog from Grafana would need
+    an Infinity datasource, and the API token here lacks datasources:create.)
+    """
+    from google.api import metric_pb2
+    from google.cloud import monitoring_v3
+
+    client = monitoring_v3.MetricServiceClient()
+    project = f"projects/{PROJECT}"
+    descriptor = metric_pb2.MetricDescriptor(
+        type=FRONTEND_ERROR_METRIC,
+        metric_kind=metric_pb2.MetricDescriptor.GAUGE,
+        value_type=metric_pb2.MetricDescriptor.INT64,
+        description="Number of frontend $exception events in the last 30 minutes.",
+    )
+    try:
+        client.create_metric_descriptor(name=project, metric_descriptor=descriptor)
+    except Exception:
+        pass  # already exists; creation is not idempotent
+
+    series = monitoring_v3.TimeSeries()
+    series.metric.type = FRONTEND_ERROR_METRIC
+    series.resource.type = "global"
+    series.resource.labels["project_id"] = PROJECT
+    series.points = [
+        monitoring_v3.Point(
+            interval=monitoring_v3.TimeInterval(end_time={"seconds": int(time.time())}),
+            value={"int64_value": int(count)},
+        )
+    ]
+    client.create_time_series(name=project, time_series=[series])
+
+
 def collect(service: str, source: str, at: datetime | None) -> Evidence:
     """Run what applies to this incident; record failures instead of raising."""
     from alert import registry
@@ -166,6 +205,12 @@ def collect(service: str, source: str, at: datetime | None) -> Evidence:
     if entry.get("source") == "posthog" or source == "posthog":
         try:
             evidence.frontend = posthog_exceptions()
+            try:
+                publish_frontend_metric(
+                    sum(int(r.get("count") or 0) for r in evidence.frontend)
+                )
+            except Exception as exc:
+                evidence.failures.append(f"metric write: {type(exc).__name__}")
         except NoEventsIngested as exc:
             evidence.failures.append(str(exc))
         except Exception as exc:

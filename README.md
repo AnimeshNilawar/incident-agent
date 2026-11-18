@@ -216,6 +216,19 @@ Warning: P95 latency · CPU · memory · DB connections · DB queries · DB size
 
 Tested with one synthetic rule per severity: both reached Discord, critical additionally emailed and pushed. **A 5xx rule cannot be force-fired** — Cloud Monitoring emits no series when the count is zero, so the threshold never evaluates. That is correct behaviour, not a fault.
 
+### Frontend JS error volume
+
+Grafana can't query PostHog directly here — that needs an Infinity datasource, and the API token lacks `datasources:create` (the existing `grafanacloud-infinity` has no auth and silently falls back to its sample data). So the agent publishes the count instead:
+
+```
+agent (on every frontend incident) -> custom.googleapis.com/micuppa/frontend_exceptions_30m
+Grafana rule "Frontend JS Error Volume" -> stackdriver query > 50 -> severity critical
+```
+
+`publish_frontend_metric()` in `sources.py` writes a Cloud Monitoring gauge with the 30-minute `$exception` count. Needs `roles/monitoring.metricWriter` on the runtime SA. The threshold (50) is a guess — tune it once you know a normal 30-minute error count.
+
+Known limit: the gauge is only written when a frontend incident task runs, i.e. when an exception arrives. If exceptions stop arriving because something upstream broke, the metric goes stale rather than reporting zero.
+
 ## Gotchas that cost real time
 
 **Rule-level `notification_settings.receiver` overrides the notification policy entirely.** All 12 Micuppa rules had `receiver: "email-contact"` set on the rule itself, so the policy route to `incident-agent` was never used — alerts only emailed. If alerts stop reaching Discord, check the rules, not the policy:

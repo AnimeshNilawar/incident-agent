@@ -10,7 +10,7 @@
 # sends `service_name: backend`, which is why `aliases` exists.
 
 alert_map:
-  # Micuppa Production folder (fr9x9m) — Cloud Run / PostgreSQL rules
+  # Production folder (fr9x9m) — Cloud Run / PostgreSQL rules
   "Backend Memory Alert": micuppa-backend-india
   "Backend CPU Alert": micuppa-backend-india
   "Backend 5xx Requests/sec": micuppa-backend-india
@@ -18,7 +18,7 @@ alert_map:
   "Active DB Connections Alert": micuppa-backend-india
   "Active Queries Alert": micuppa-backend-india
   "Database Size Alert": micuppa-backend-india
-  # grafana-slo folder — burn-rate rules, annotations name micuppa-backend
+  # grafana-slo folder — burn-rate rules, annotations name the backend service
   "Micuppa API Availability - Critical Burn Rate": micuppa-backend-india
   "Micuppa API Availability - Warning Burn Rate": micuppa-backend-india
   "Micuppa API Latency - Critical Burn Rate": micuppa-backend-india
@@ -38,7 +38,7 @@ services:
   micuppa-backend-india:
     gcp_service: micuppa-backend-india
     region: asia-south1
-    repo: Spring-backend          # https://github.com/Micuppa/Spring-backend
+    repo: Spring-backend
     branch: New-features
     owner: backend
     runbook: ""
@@ -46,7 +46,7 @@ services:
   web-app:
     gcp_service: micuppa-frontend-india
     region: asia-south1
-    repo: main-next-website       # Next.js, https://github.com/Micuppa/main-next-website
+    repo: main-next-website       # Next.js frontend
     owner: frontend
     source: posthog               # frontend errors arrive from PostHog
     runbook: ""

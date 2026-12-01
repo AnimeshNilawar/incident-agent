@@ -1,4 +1,16 @@
-# Incident Agent
+<div align="center">
+
+# 🚨 Incident Agent
+
+**Alert webhook → evidence collection → LLM summary → one Discord message**
+
+[![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.163-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![Google Cloud](https://img.shields.io/badge/Google%20Cloud-Cloud%20Run-4285F4?logo=googlecloud&logoColor=white)](https://cloud.google.com/run)
+[![Discord](https://img.shields.io/badge/output-Discord-5865F2?logo=discord&logoColor=white)](https://discord.com)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)]()
+
+</div>
 
 An on-call agent that turns a raw monitoring alert into one Discord message an engineer can act on in 30 seconds.
 
@@ -253,3 +265,36 @@ Honest list — these are known, not hidden:
 - **No code-context tier.** The commit SHA is surfaced, but the repo is not indexed, so the agent cannot cite the diff that caused the failure.
 - **Frontend error volume** is published as a Cloud Monitoring gauge only when a frontend incident runs, so it goes stale instead of reporting zero if ingestion dies.
 - **Thresholds are tuned by hand** — the alert rules, not the agent, decide what counts as an incident.
+
+---
+
+## 🤝 Contributing
+
+1. Fork the repo
+2. Create a feature branch (`git checkout -b feature/my-feature`)
+3. Commit your changes
+4. Open a Pull Request
+
+> [!TIP]
+> Run `python test_digest.py` and `python simulate.py` before opening a PR — the checks need no credentials, and the preview shows the exact Discord payload without posting it.
+
+---
+
+## 👨‍💻 Author
+
+<div align="center">
+  <img src="https://avatars.githubusercontent.com/AnimeshNilawar?s=120" alt="Animesh Nilawar" style="border-radius: 50%; border: 3px solid #0366d6;">
+
+  **Animesh Nilawar**
+
+  *Backend Developer & Microservices Enthusiast*
+
+  [![GitHub](https://img.shields.io/badge/GitHub-AnimeshNilawar-black?style=for-the-badge&logo=github)](https://github.com/AnimeshNilawar)
+  [![LinkedIn](https://img.shields.io/badge/LinkedIn-Connect-blue?style=for-the-badge&logo=linkedin)](https://in.linkedin.com/in/animesh-nilawar)
+  [![Email](https://img.shields.io/badge/Email-Contact-red?style=for-the-badge&logo=gmail)](mailto:nilawaranimesh@gmail.com)
+
+  ---
+
+  💡 _Passionate about building scalable distributed systems and modern web applications_
+
+</div>
